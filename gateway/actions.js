@@ -2,6 +2,7 @@ import { auditPage, append } from '../journal/audit.js';
 import { lookupReceipt } from '../journal/receipts.js';
 import { reconcile } from '../journal/reconcile.js';
 import { blockPrincipal } from '../programme/access.js';
+import { acknowledge, evidence, recordApplied } from '../programme/applied.js';
 import { createEdition, readEdition } from '../programme/edition.js';
 import { playback } from '../programme/playback.js';
 import { decide, reviewView, withdraw } from '../programme/publication.js';
@@ -47,6 +48,11 @@ const routes = {
   block: { role: 'operator', write: true, run: (q, trust, { room, document }, now) =>
     blockPrincipal(q, trust, room.id, document.principal, document.payload, now) },
   playback: { role: 'player', run: (q, trust, { room, document }) => playback(q, room, trust.digest, document.payload) },
+  applied: { role: 'player', write: true, run: (q, trust, { room, document }, now) =>
+    recordApplied(q, room, document.principal, document.payload, now, trust.digest) },
+  acknowledgement: { role: 'operator', run: (q, trust, { room, document }, now) =>
+    acknowledge(q, trust, room, document.payload, now) },
+  evidence: { role: 'operator', run: (q, trust, { room, document }) => evidence(q, room, document.payload) },
   receipt: { run: (q, trust, proof, now) => lookupReceipt(q, proof, now, name => action(name).role) },
   audit: { role: 'operator', run: audit },
   delivery: { role: 'operator', run: (q, trust, { room, document }) => deliveryStatus(q, room, document.payload) },

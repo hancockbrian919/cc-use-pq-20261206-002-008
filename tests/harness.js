@@ -23,6 +23,7 @@ export function topology(now, retention = 3) {
     ['independent', 'independent', [['reviewer', MAIN], ['reviewer', SIDE]]],
     ['manager', 'manager', [['operator', MAIN], ['operator', SIDE]]],
     ['screen', 'screen', [['player', MAIN], ['player', SIDE]]],
+    ['stage-screen', 'stage-screen', [['player', MAIN]]],
     ['other-screen', 'other-screen', [['player', SIDE]]],
   ];
   return {

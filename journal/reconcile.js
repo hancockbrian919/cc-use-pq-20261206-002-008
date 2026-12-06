@@ -21,7 +21,7 @@ function verifiedActor(trust, room, entry, blocked, roles) {
 }
 
 const eventRoles = Object.freeze({ draft: 'writer', publish: 'reviewer', reject: 'reviewer',
-  withdraw: 'operator', 'access-blocked': 'operator' });
+  withdraw: 'operator', 'access-blocked': 'operator', applied: 'player' });
 
 function reviewedAt(q, room, cue, revision) {
   const entry = q.get('SELECT decided FROM reviews WHERE room=? AND cue=? AND revision=?', room, cue, revision);
@@ -70,10 +70,19 @@ function verifyOperation(q, room, entry) {
     info.result === stable(entry.details.result), 'Recorded operation differs from its original result');
 }
 
+function verifyApplied(q, room, entry) {
+  const record = q.get('SELECT * FROM applied WHERE room=? AND principal=? AND sequence=?',
+    room, entry.actor, entry.details.sequence);
+  agreement(record?.digest === entry.details.digest && record.mode === entry.details.mode &&
+    record.occurred === entry.occurred, 'Applied report differs from its stored playback evidence');
+  const output = q.get('SELECT count(*) AS n FROM output WHERE room=? AND sequence<=?', room, entry.details.sequence);
+  agreement(output.n === entry.details.sequence, 'Applied report names a position beyond the publication history');
+}
+
 export function reconcile(q, trust, room, anchor) {
   const cues = new Map();
   const blocked = new Set();
-  const totals = { editions: 0, reviews: 0, operations: 0, sequence: 0 };
+  const totals = { editions: 0, reviews: 0, operations: 0, sequence: 0, applied: 0 };
   const verified = verifyAudit(q, room, anchor, entry => {
     const current = cues.get(entry.reference);
     verifiedActor(trust, room, entry, blocked, eventRoles);
@@ -106,9 +115,15 @@ export function reconcile(q, trust, room, anchor) {
       case 'access-blocked':
         verifyControl(q, room, entry, blocked);
         break;
+      case 'applied':
+        agreement(!blocked.has(entry.actor), 'Applied report came from a device blocked in that room');
+        verifyApplied(q, room, entry);
+        totals.applied++;
+        break;
       case 'operation':
         agreement(historicalGrant(trust, room, entry.actor,
-          { draft: 'writer', decide: 'reviewer', withdraw: 'operator', block: 'operator' }[entry.details.action],
+          { draft: 'writer', decide: 'reviewer', withdraw: 'operator', block: 'operator', applied: 'player' }
+            [entry.details.action],
           entry.occurred, blocked), 'Operation record does not have its original role');
         verifyOperation(q, room, entry);
         totals.operations++;
@@ -127,6 +142,7 @@ export function reconcile(q, trust, room, anchor) {
     reviews: q.get('SELECT count(*) AS n FROM reviews WHERE room=?', room).n,
     operations: q.get('SELECT count(*) AS n FROM operations WHERE room=?', room).n,
     sequence: q.get('SELECT count(*) AS n FROM output WHERE room=?', room).n,
+    applied: q.get('SELECT count(*) AS n FROM applied WHERE room=?', room).n,
   };
   agreement(blocked.size === q.get('SELECT count(*) AS n FROM blocked WHERE room=?', room).n &&
     stable(counts) === stable(totals) && q.get('SELECT sequence FROM rooms WHERE name=?', room)?.sequence === totals.sequence,

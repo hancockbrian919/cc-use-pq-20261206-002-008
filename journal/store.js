@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { insist } from '../protocol/value.js';
 
 const APP = 0x54435031;
-const VERSION = 1;
+const VERSION = 2;
 const schema = `
 CREATE TABLE identity (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -76,6 +76,15 @@ CREATE TABLE operations (
   occurred INTEGER NOT NULL,
   PRIMARY KEY(principal,operation)
 ) STRICT;
+CREATE TABLE applied (
+  room TEXT NOT NULL REFERENCES rooms(name),
+  principal TEXT NOT NULL,
+  sequence INTEGER NOT NULL CHECK(sequence >= 0),
+  digest TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK(mode IN ('replace','apply')),
+  occurred INTEGER NOT NULL,
+  PRIMARY KEY(room,principal,sequence)
+) STRICT;
 CREATE TABLE audit (
   room TEXT NOT NULL REFERENCES rooms(name),
   number INTEGER NOT NULL CHECK(number > 0),
@@ -91,6 +100,7 @@ CREATE TABLE audit (
 CREATE INDEX published_cues ON cues(room,published) WHERE published IS NOT NULL;
 CREATE INDEX programme_editions ON editions(room,start_ms,end_ms);
 CREATE INDEX operation_evidence ON audit(room,actor,event,reference);
+CREATE INDEX applied_evidence ON applied(room,principal,sequence);
 `;
 
 function connect(path) {

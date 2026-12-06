@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, fsyncSync, openSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { cmp, different, digest, hex, insist, integer, list, shape, slug, stable } from '../protocol/value.js';
+import { appliedDigest, playbackToken } from '../protocol/applied.js';
+import { cmp, different, hex, insist, integer, list, shape, slug, stable } from '../protocol/value.js';
 import { localDocument } from './files.js';
 import { submit } from './client.js';
 
@@ -9,7 +10,7 @@ function cursor(raw, directory, room) {
   shape(raw, ['after', 'token'], 'returned cursor');
   const after = integer(raw.after, 0, Number.MAX_SAFE_INTEGER, 'cursor sequence');
   const token = hex(raw.token, 'cursor token');
-  insist(token === digest(['tour-captions.playback.v1', directory, room, after]),
+  insist(token === playbackToken(directory, room, after),
     'player-cursor', 'Returned cursor does not bind this room and position');
   return { after, token };
 }
@@ -44,8 +45,9 @@ function apply(previous, raw, room, directory) {
     insist(raw.reason === (previous ? 'behind-window' : 'initial'), 'player-mode', 'Unexpected playback replacement');
     const head = cursor(raw.cursor, directory, room.id);
     insist(!previous || head.after > previous.cursor.after, 'player-regression', 'Replacement is older than local playback');
-    return { directory, room: room.id, cursor: head, captions: ordered(list(raw.captions, 0, 512, 'playback captions')
-      .map(item => caption(item, room))) };
+    const captions = ordered(list(raw.captions, 0, 512, 'playback captions').map(item => caption(item, room)));
+    const mode = 'replace';
+    return { directory, room: room.id, cursor: head, captions, mode, applied: appliedDigest(room.id, captions) };
   }
   insist(previous && raw.mode === 'apply', 'player-mode', 'Playback changes require a local snapshot');
   shape(raw, ['room', 'mode', 'cursor', 'changes'], 'playback update');
@@ -67,7 +69,9 @@ function apply(previous, raw, room, directory) {
     }
   }
   insist(sequence === head.after, 'player-incomplete', 'Gateway omitted changes through the supplied position');
-  return { directory, room: room.id, cursor: head, captions: ordered([...byCue.values()]) };
+  const captions = ordered([...byCue.values()]);
+  const mode = 'apply';
+  return { directory, room: room.id, cursor: head, captions, mode, applied: appliedDigest(room.id, captions) };
 }
 
 function previousSnapshot(file, room, directory) {
@@ -78,13 +82,17 @@ function previousSnapshot(file, room, directory) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
-  shape(raw, ['directory', 'room', 'cursor', 'captions'], 'player state');
+  shape(raw, ['directory', 'room', 'cursor', 'captions', 'mode', 'applied'], 'player state');
   insist(raw.directory === directory && raw.room === room.id,
     'player-binding', 'State belongs to a different directory or room');
-  return {
+  const saved = {
     directory, room: raw.room, cursor: cursor(raw.cursor, directory, room.id),
     captions: ordered(list(raw.captions, 0, 512, 'saved playback captions').map(item => caption(item, room))),
+    mode: raw.mode, applied: hex(raw.applied, 'saved applied state digest'),
   };
+  insist((raw.mode === 'replace' || raw.mode === 'apply') && saved.applied === appliedDigest(room.id, saved.captions),
+    'player-state', 'Saved playback state does not match its applied digest');
+  return saved;
 }
 
 function save(file, state) {
@@ -126,4 +134,19 @@ export async function syncPlayer(file, url, signer, room, operation) {
   } finally {
     unlinkSync(lock);
   }
+}
+
+// Confirm, from the screen's own saved state, that a specific position has
+// actually been applied locally.  The report carries this machine's cursor,
+// mode and applied-state digest; the gateway checks them against the
+// authoritative state at that exact position and records them for this
+// principal only.  Nothing is invented here, so the report can only ever
+// describe what this screen is really showing.
+export async function reportApplied(file, url, signer, room, operation) {
+  const state = previousSnapshot(file, room, signer.directory);
+  insist(state, 'player-file', 'No applied playback state to report');
+  const report = await submit(url, signer, room.id, 'applied', operation, {
+    after: state.cursor.after, token: state.cursor.token, mode: state.mode, digest: state.applied,
+  });
+  return report.result;
 }

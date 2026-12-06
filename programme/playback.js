@@ -1,4 +1,5 @@
-import { cmp, digest, hex, insist, integer, shape } from '../protocol/value.js';
+import { playbackToken } from '../protocol/applied.js';
+import { cmp, hex, insist, integer, shape } from '../protocol/value.js';
 import { loadEdition, readEdition } from './edition.js';
 
 function roomState(q, room) {
@@ -8,7 +9,7 @@ function roomState(q, room) {
 }
 
 function cursorHash(binding, room, sequence) {
-  return digest(['tour-captions.playback.v1', binding, room, sequence]);
+  return playbackToken(binding, room, sequence);
 }
 
 function verifyCursor(raw, binding, room, head) {

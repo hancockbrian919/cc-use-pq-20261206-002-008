@@ -80,6 +80,35 @@ test('documented local commands provision, approve and render a specific program
   assert.equal(end.position, 1);
 });
 
+test('local playback and acknowledgement commands report the exact applied position', async t => {
+  const scene = createFixture(t);
+  const write = (label, data) => {
+    const path = join(scene.base, label + '.json');
+    writeFileSync(path, stable(data), { mode: 0o600 });
+    return path;
+  };
+  const secrets = join(scene.base, 'applied-materials');
+  const db = join(scene.base, 'applied.db');
+  const plan = write('applied-plan', topology(Date.now()));
+  const provisioned = await command('provision', '--input', plan, '--output', secrets);
+  const directory = join(secrets, provisioned.publicFile);
+  await command('init', '--db', db, '--directory', directory);
+  const url = await boot(db, t);
+  const common = (actor, op) => ['--url', url, '--directory', directory, '--room', MAIN,
+    '--credentials', join(secrets, actor + '.credentials.json'), '--operation', op];
+  const draft = await command('submit', ...common('editor', 'cli-line'), '--action', 'draft',
+    '--input', write('applied-draft', caption('opening', 0, 0, 2000, 'Line to withdraw')));
+  await command('submit', ...common('independent', 'cli-publish'), '--action', 'decide',
+    '--input', write('applied-decision', { ...draft.result, decision: 'publish' }));
+  const state = join(scene.base, 'applied-state.json');
+  const sent = await command('playback', ...common('screen', 'cli-first-poll'), '--state', state);
+  assert.equal(sent.cursor.after, 1);
+  const report = await command('acknowledge', ...common('screen', 'cli-first-report'), '--state', state);
+  assert.equal(report.sequence, 1);
+  assert.equal(report.current, true);
+  assert.equal(report.principal, 'screen');
+});
+
 test('receipt lookup recovers a prior committed result without refreshing or redoing the operation', t => {
   const scene = createFixture(t);
   const first = scene.draft(caption(), 'original-draft');
